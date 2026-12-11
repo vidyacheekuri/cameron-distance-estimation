@@ -1,36 +1,63 @@
-# Single-image person-to-object distance estimation
+# Cameron single-image distance estimation
 
-Code for the Cameron Building study. The input is one RGB frame, a designated person and target, a reviewed foot and corner, and a visible reference height. YOLO11s-seg supplies candidate masks. Fine-tuned Depth Anything V2 Small supplies relative inverse depth. A known target height sets the frame's metric scale.
+This repository holds the source in `cameron-distance-estimation-source.zip`. Unpack that zip, then run the scripts below. The zip is code only. The study images, masks, tape readings, and depth maps stay in a separate archive named `Cameron_Study.zip`.
 
-## Quick geometry example
+## Extract the code
 
-From the repository root, run these commands with Python 3.11 or newer:
+From the folder where you downloaded this repository:
 
 ```sh
+unzip cameron-distance-estimation-source.zip -d cameron-distance
+cd cameron-distance
 python -m venv .venv
 source .venv/bin/activate
+```
+
+The files land directly in `cameron-distance/`. There is no extra folder inside the zip.
+
+## Check the geometry
+
+This does not need the study images or the networks.
+
+```sh
 python -m pip install numpy Pillow opencv-python
 python example.py
 ```
 
-The synthetic example returns a reference depth of **3.000 m** and a foot-to-corner distance of **1.000 m**. It checks the geometry without loading the neural networks.
+`example.py` calls `geometry/height_anchor.py` on a synthetic frame. It prints an anchor depth of 3.000 m and a foot-to-corner distance of 1.000 m.
 
-## Reproduce the paper's measurements
+## Reproduce the manuscript scores
 
-Extract the study handoff, `Cameron_Study.zip`, on your computer. The archive contains the reviewed frames, masks, endpoint and height annotations, ground truth, checkpoints, and cached depth maps. Pass the absolute path to its extracted `Cameron_Study` directory:
+Extract `Cameron_Study.zip` somewhere on disk. From the unpacked code directory, with NumPy, Pillow, and OpenCV installed:
 
 ```sh
-python reproduce.py /path/to/Cameron_Study
+python reproduce.py /absolute/path/to/Cameron_Study
 ```
 
-This runs the repository's scoring code and checks its summary against the archived results. The primary pooled analysis contains **465 pairs** and gives **0.588 m MAE**. The separate held-out depth test used **96 pairs** and gave **0.491 m MAE**. Six exploratory car estimates used approximate height anchors.
+`reproduce.py` runs `runs/full_height_review/scripts/score.py` on the saved depth maps, reviewed masks, 4K height marks, endpoints, and tape readings inside that folder. It checks the new summary against `Cameron_Study/runs/full_height_review/results.json`.
 
-## Regenerate depth from the original RGB inputs
+The primary result is 465 pairs with MAE 0.588 m. The held-out depth test is 96 pairs with MAE 0.491 m. Six car estimates are exploratory and use an approximate roof-to-tire height.
 
-From this repository, install the model dependencies and point the scripts at your extracted archive. Start with an empty work directory to rerun inference. These commands use the packaged model cache and the epoch-67 depth head:
+## Other entry points
+
+Install the full environment first when you leave the geometry check:
 
 ```sh
 python -m pip install -r requirements.txt
+```
+
+| Goal | Command | Needs |
+| --- | --- | --- |
+| Reported scores | `python reproduce.py /path/to/Cameron_Study` | Saved maps, masks, marks, and tape readings in `Cameron_Study` |
+| Rebuild depth maps, then score again | `prepare.py`, then `cache_depth.py`, then `refine.py`, then `score.py` in `runs/full_height_review/scripts/` | The same study folder, plus the epoch-67 head and the Depth Anything weights in its `model_cache/` |
+| Retrain the depth head | `python runs/depth_finetune/two_layers/finetune_depth.py --help` | `data/depth_training.json` and the frames, run from the extracted `Cameron_Study` directory. The manuscript run used `--layers 2 --learning-rate 5e-5` |
+| Fine-tune YOLO11s-seg | `python pipeline/train_seg.py` | `data/distance_two_tests/` and `runs/distance_two_tests_seg/args.yaml` in the study folder |
+| Export detector proposals | `python pipeline/propose_660.py` | The reviewed masks already identify the two participants and the designated target |
+| Read camera metadata | `python pipeline/inspect_mov_camera.py` | The original videos. Frame extraction also needs FFmpeg |
+
+For a fresh depth pass, point the scripts at the study folder and a new work directory:
+
+```sh
 export CAMERON_DATA=/absolute/path/to/Cameron_Study
 export HF_HUB_CACHE="$CAMERON_DATA/model_cache"
 export CAMERON_HEIGHT_WORK="$CAMERON_DATA/regenerated"
@@ -40,13 +67,6 @@ python runs/full_height_review/scripts/refine.py
 python runs/full_height_review/scripts/score.py
 ```
 
-The final two commands refine the reviewed native-resolution height marks and produce per-pair predictions under `$CAMERON_HEIGHT_WORK/output/`. The study uses a 3,840 × 2,160 RGB frame and a 960 × 540 depth grid. The scoring code keeps the fractional working-grid span obtained by dividing the native height by four. It takes the reference median within the target mask and a local 3 × 3 median at each endpoint, back-projects both pixels, and measures their Euclidean separation.
+`prepare.py` builds the frame index. `cache_depth.py` writes 960×540 relative-depth maps from the epoch-67 checkpoint. `refine.py` places the height marks on the original 3840×2160 frames. `score.py` writes the distances under `$CAMERON_HEIGHT_WORK/output/`.
 
-## Training and mask proposals
-
-- `pipeline/train_seg.py` fine-tunes YOLO11s-seg. The paper's data are in `data/distance_two_tests/` in the handoff. The recorded settings are in `runs/distance_two_tests_seg/args.yaml`.
-- `pipeline/propose_660.py` exports detector proposals. The archived reviewed masks identify the two study participants and designated target.
-- `runs/depth_finetune/two_layers/finetune_depth.py` trains the last two depth-head convolutions. The sample list is `data/depth_training.json`. Run the training script with the extracted data root as the working directory so its relative image paths resolve. Use `--help` for training arguments.
-- `data/two_people_object_660/scripts/sample_visible.py` handles frame extraction and `pipeline/inspect_mov_camera.py` reads recording metadata. Video extraction requires FFmpeg and ffprobe.
-
-The [original recordings](https://drive.google.com/drive/folders/1SY2mLNzarxQoyr-KnEY3E-6IkG9N1kV3) are organized by scene. Access to participant images and study data is managed separately from the code.
+The original recordings are in [Cameron Building recordings](https://drive.google.com/drive/folders/1SY2mLNzarxQoyr-KnEY3E-6IkG9N1kV3), arranged by scene.
